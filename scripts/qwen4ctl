@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../config/qwen4.env
+source "$ROOT/config/qwen4.env"
+
+SERVICE="qwen4.service"
+UNIT_LINK="$HOME/.config/systemd/user/$SERVICE"
+BASE_URL="http://$HOST:$PORT"
+KEY="$(head -n1 "$API_KEY_FILE")"
+
+ensure_unit() {
+  mkdir -p "$(dirname "$UNIT_LINK")"
+  if [[ ! -e "$UNIT_LINK" ]]; then
+    ln -s "$ROOT/systemd/qwen4.service" "$UNIT_LINK"
+    systemctl --user daemon-reload
+  fi
+}
+
+wait_ready() {
+  local waited=0
+  local code
+  echo "waiting for model on $BASE_URL ..."
+  while (( waited < REQUEST_TIMEOUT )); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+      -H "Authorization: Bearer $KEY" "$BASE_URL/health" || true)"
+    if [[ "$code" == "200" ]]; then
+      echo "model ready: $BASE_URL/v1"
+      return 0
+    fi
+    if ! systemctl --user is-active --quiet "$SERVICE"; then
+      echo "service stopped before becoming ready" >&2
+      journalctl --user -u "$SERVICE" -n 40 --no-pager >&2 || true
+      return 1
+    fi
+    if (( waited % 15 == 0 )); then
+      echo "  still loading (${waited}s, HTTP $code) ..."
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  echo "timed out waiting for $BASE_URL/health" >&2
+  journalctl --user -u "$SERVICE" -n 40 --no-pager >&2 || true
+  return 1
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+  start)
+    ensure_unit
+    if ! systemctl --user is-active --quiet "$SERVICE"; then
+      if ! systemctl --user start "$SERVICE"; then
+        journalctl --user -u "$SERVICE" -n 40 --no-pager >&2 || true
+        exit 1
+      fi
+    fi
+    wait_ready
+    ;;
+  stop)
+    systemctl --user stop "$SERVICE"
+    echo "stopped"
+    ;;
+  restart)
+    ensure_unit
+    systemctl --user restart "$SERVICE"
+    wait_ready
+    ;;
+  status)
+    systemctl --user status "$SERVICE" --no-pager || true
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+      -H "Authorization: Bearer $KEY" "$BASE_URL/health" || true)"
+    echo "health: HTTP $code ($BASE_URL)"
+    pid="$(systemctl --user show -p MainPID --value "$SERVICE" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && (( pid > 0 )); then
+      ps -o pid,rss,vsz,etime,comm -p "$pid" || true
+    fi
+    if command -v nvidia-smi >/dev/null 2>&1; then
+      nvidia-smi --query-gpu=memory.used,memory.free --format=csv,noheader || true
+    fi
+    ;;
+  logs)
+    journalctl --user -u "$SERVICE" -f
+    ;;
+  test)
+    exec python3 "$ROOT/scripts/verify_api.py"
+    ;;
+  preflight)
+    exec "$ROOT/scripts/preflight.sh"
+    ;;
+  key)
+    printf '%s\n' "$KEY"
+    ;;
+  url)
+    printf '%s/v1\n' "$BASE_URL"
+    ;;
+  help|*)
+    cat <<EOF
+Usage: $0 {start|stop|restart|status|logs|test|preflight|url|key}
+
+  start      start the service and wait until /health is ready
+  stop       stop the service and release model memory
+  status     show systemd state, process RSS, GPU use and /health
+  logs       follow service logs
+  test       run API, streaming and tool-calling checks
+  url        print the OpenAI-compatible base URL
+  key        print the local API key
+EOF
+    ;;
+esac

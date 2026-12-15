@@ -1,0 +1,18 @@
+[Unit]
+Description=Qwen4-35B-A3B local llama.cpp server
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+EnvironmentFile=%h/Qwen4-35B-A3B-deployment/config/qwen4.env
+ExecStartPre=%h/Qwen4-35B-A3B-deployment/scripts/preflight.sh
+ExecStart=%h/Qwen4-35B-A3B-deployment/scripts/serve.sh
+Restart=on-failure
+RestartSec=20
+TimeoutStopSec=30
+KillMode=mixed
+LimitNOFILE=65536
+
+[Install]
+WantedBy=default.target

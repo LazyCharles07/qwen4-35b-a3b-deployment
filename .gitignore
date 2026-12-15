@@ -1,0 +1,24 @@
+# Local secrets and configuration
+config/api_keys.txt
+config/api_keys*.txt
+config/qwen4.env
+.env
+.env.*
+!.env.example
+
+# Models (tens of GB)
+models/
+*.gguf
+
+# Downloaded runtimes and archives
+runtime/
+bin/
+
+# Local test data
+test/
+
+# Python and logs
+__pycache__/
+*.py[cod]
+*.log
+*.out

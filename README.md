@@ -55,12 +55,6 @@ Git 仓库只保存脚本和配置模板，**不包含** `models/`、`runtime/`�
      -C runtime/llama/cuda --strip-components=1
    ```
 
-   WebP 图片解码依赖 `ffmpeg` 和 `ffprobe`：
-
-   ```bash
-   conda create -y -p runtime/ffmpeg -c conda-forge --override-channels ffmpeg
-   ```
-
 4. 准备本机配置和密钥：
 
    ```bash
@@ -114,7 +108,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 | 专家分配 | `--n-cpu-moe 32`（共 41 层，前 32 层专家在内存，9 层在 GPU） |
 | 加载方式 | `mmap` + `lazy-mode on`，engram 表从 NVMe 按需读取 |
 | 线程 | 14 个 CPU 线程 |
-| 视觉 | 已启用：`models/mmproj-BF16.gguf`，投影器在 CPU 上运行；WebP 由项目内 ffmpeg 解码 |
+| 视觉 | 已启用：`models/mmproj-BF16.gguf`，投影器在 CPU 上运行 |
 | 思考模式 | 开启，强度 high；适配 ZCode 默认发送的 `reasoning_effort=high` |
 
 Qwen4-35B-A3B 的 engram 表不常驻；主权重约 17.2 GB，其中专家大约 14.6 GB。当前 16 GB 内存无法把全部专家放进内存，所以必须把一部分专家放到 GPU。`config/qwen4.env` 里的 `N_CPU_MOE=32` 是在 100K 上下文下实测后选的值：31 层在 100K 下显存余量不足 0.5 GB，32 层可留出约 0.7–0.8 GB；再大则会增加内存/换页压力。不要套用“全部专家放 CPU”或再加一份较大的 `--moe-cache-mib`，那会超出本机内存。
@@ -151,19 +145,6 @@ Qwen4-35B-A3B 的 engram 表不常驻；主权重约 17.2 GB，其中专家大�
 
 反过来，如果确认内存充足、显存还有余量，可以每次把 `N_CPU_MOE` 减 1，观察显存是否还能稳定容纳；当前 `32` 已只留出约 0.7–0.8 GB 显存余量，不建议再减。
 
-## 图片请求被拒绝
-
-llama.cpp 内置解码器不支持 WebP，ZCode 的截图/附件常以 WebP 发送，因此需要 `ffmpeg` 和 `ffprobe` 在服务的 `PATH` 中。项目已把一份独立 ffmpeg 装在 `runtime/ffmpeg/`，`scripts/serve.sh` 会自动把它加入 PATH。
-
-如果图片请求返回 HTTP 400 `Failed to load image or audio file`，先检查：
-
-```bash
-./runtime/ffmpeg/bin/ffprobe -version
-./scripts/qwen4ctl logs
-```
-
-日志里出现 `failed to launch ffprobe` 或 `failed to decode webp buffer`，说明 ffmpeg 没被服务找到，确认 `runtime/ffmpeg/bin/` 完整后重启服务。PNG/JPEG 不依赖 ffmpeg。
-
 ## 行为说明与限制
 
 - 默认开启思考模式（`REASONING=on`、`REASONING_EFFORT=high`），因为 ZCode 会发送 `reasoning_effort=high`；服务端若设为 `off`，会与之冲突并返回 500。思考模式会增加输出 token、延迟和上下文占用。
@@ -186,7 +167,6 @@ llama.cpp 内置解码器不支持 WebP，ZCode 的截图/附件常以 WebP 发�
 | `scripts/verify_api.py` | 鉴权、模型列表、对话、流式、工具调用验收 |
 | `systemd/qwen4.service` | 用户级 systemd 服务单元 |
 | `runtime/llama/` | llama.cpp 预编译程序和 CUDA 运行库 |
-| `runtime/ffmpeg/` | ffmpeg/ffprobe，供 llama.cpp 解码 WebP 图片 |
 | `models/` | Qwen4-35B-A3B IQ3_XXS 两个 GGUF 分片 |
 
 轮换 API key：
